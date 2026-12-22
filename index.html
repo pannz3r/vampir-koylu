@@ -1,0 +1,2100 @@
+<!DOCTYPE html>
+<html lang="tr" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Vampir Köylü — Gerçek Zamanlı Çıkarım Oyunu</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          colors: {
+            bgDeep: '#09090b',
+            bgBase: '#0f1014',
+            card: '#15171e',
+            borderSubtle: '#27272a',
+            vampire: '#dc2626',
+            doctor: '#10b981',
+            jester: '#a855f7',
+            villager: '#64748b',
+          },
+          fontFamily: {
+            sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
+            serif: ['Cinzel', 'Georgia', 'serif'],
+          },
+        }
+      }
+    }
+  </script>
+  <!-- Fonts: Inter & Cinzel for atmospheric title -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      color-scheme: dark;
+    }
+    html, body {
+      background-color: #09090b;
+      color: #f4f4f5;
+      font-family: 'Inter', system-ui, sans-serif;
+      -webkit-tap-highlight-color: transparent;
+      overflow-x: hidden;
+    }
+    /* Atmospheric ambient glow */
+    .ambient-bg {
+      background:
+        radial-gradient(circle at 50% -10%, rgba(220, 38, 38, 0.16), transparent 48%),
+        radial-gradient(circle at 85% 90%, rgba(168, 85, 247, 0.06), transparent 40%),
+        #09090b;
+    }
+    .ambient-night {
+      background:
+        radial-gradient(circle at 50% 0%, rgba(30, 58, 138, 0.25), transparent 55%),
+        radial-gradient(circle at 15% 85%, rgba(220, 38, 38, 0.08), transparent 45%),
+        #07090f;
+    }
+    .ambient-day {
+      background:
+        radial-gradient(circle at 50% -10%, rgba(245, 158, 11, 0.14), transparent 50%),
+        radial-gradient(circle at 80% 90%, rgba(100, 116, 139, 0.08), transparent 40%),
+        #0f1014;
+    }
+    /* Flip card effect for role reveal */
+    .flip-perspective {
+      perspective: 1200px;
+    }
+    .flip-inner {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      transition: transform 0.65s cubic-bezier(0.22, 1, 0.36, 1);
+      transform-style: preserve-3d;
+    }
+    .flip-inner.is-flipped {
+      transform: rotateY(180deg);
+    }
+    .flip-face {
+      position: absolute;
+      inset: 0;
+      backface-visibility: hidden;
+      -webkit-backface-visibility: hidden;
+    }
+    .flip-back {
+      transform: rotateY(180deg);
+    }
+    /* Subtle fade-in animation */
+    @keyframes fadeUp {
+      from { opacity: 0; transform: translateY(10px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .animate-fade-up {
+      animation: fadeUp 0.35s ease-out forwards;
+    }
+    @keyframes pulseGlow {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.35); }
+      50% { box-shadow: 0 0 24px 2px rgba(220, 38, 38, 0.25); }
+    }
+    .glow-red {
+      animation: pulseGlow 3s infinite;
+    }
+    /* Custom scrollbar */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #0f1014; }
+    ::-webkit-scrollbar-thumb { background: #27272a; border-radius: 9999px; }
+    ::-webkit-scrollbar-thumb:hover { background: #3f3f46; }
+  </style>
+</head>
+<body class="ambient-bg min-h-screen flex flex-col text-zinc-100 antialiased selection:bg-red-600/40 selection:text-white">
+
+  <!-- Toast Container -->
+  <div id="toast-container" class="fixed top-4 left-1/2 -translate-x-1/2 z-[100] flex flex-col gap-2 w-[92%] max-w-sm pointer-events-none"></div>
+
+  <!-- Main App Container -->
+  <main id="app" class="flex-1 w-full max-w-2xl mx-auto px-4 py-6 sm:py-10 flex flex-col justify-center">
+    <!-- Loading initial state -->
+    <div class="flex flex-col items-center justify-center py-20 gap-4">
+      <div class="w-10 h-10 border-2 border-red-600/30 border-t-red-600 rounded-full animate-spin"></div>
+      <p class="text-sm text-zinc-400">Oyun bağlantısı kuruluyor...</p>
+    </div>
+  </main>
+
+  <!-- Modal Container -->
+  <div id="modal-root" class="fixed inset-0 z-50 hidden items-center justify-center p-4 bg-black/75 backdrop-blur-sm">
+    <div id="modal-content" class="w-full max-w-md bg-[#15171e] border border-[#27272a] rounded-2xl shadow-2xl overflow-hidden animate-fade-up"></div>
+  </div>
+
+  <!-- Firebase & Game Logic -->
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+    import {
+      getAuth,
+      signInAnonymously,
+      signInWithCustomToken,
+      onAuthStateChanged
+    } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+    import {
+      getFirestore,
+      doc,
+      getDoc,
+      setDoc,
+      updateDoc,
+      onSnapshot,
+      serverTimestamp
+    } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+    // =========================================================================
+    // 1. GLOBAL CONFIG & CONSTANTS
+    // =========================================================================
+    const appId = typeof __app_id !== 'undefined' ? __app_id : 'vampir-koylu-app';
+    const ROOM_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // O, 0, I, 1 hariç
+    const BOT_NAMES = [
+      'Arda', 'Ece', 'Kerem', 'Defne', 'Mert', 'Zeynep',
+      'Emre', 'Selin', 'Burak', 'Deniz', 'Can', 'İrem',
+      'Oğuz', 'Buse', 'Kaan', 'Melis'
+    ];
+
+    const ROLES = {
+      vampir: {
+        id: 'vampir',
+        name: 'Vampir',
+        team: 'Vampir Takımı',
+        teamKey: 'vampire',
+        color: '#dc2626',
+        badgeClass: 'bg-red-500/15 text-red-400 border-red-500/30',
+        borderClass: 'border-red-500/50',
+        textClass: 'text-red-400',
+        desc: 'Her gece yaşayan bir oyuncuyu hedef alıp elemeye çalışırsın. Diğer Vampirleri görürsün. Yaşayan Vampir sayısı diğer oyunculara eşit veya fazla olduğunda kazanırsınız.'
+      },
+      koylu: {
+        id: 'koylu',
+        name: 'Köylü',
+        team: 'Köy Takımı',
+        teamKey: 'village',
+        color: '#64748b',
+        badgeClass: 'bg-slate-500/15 text-slate-300 border-slate-500/30',
+        borderClass: 'border-slate-500/50',
+        textClass: 'text-slate-300',
+        desc: 'Gece özel gücün yoktur. Gündüz çıkarım yaparak ve oylamayla tüm Vampirleri bulup asmaya çalışırsın.'
+      },
+      doktor: {
+        id: 'doktor',
+        name: 'Doktor',
+        team: 'Köy Takımı',
+        teamKey: 'village',
+        color: '#10b981',
+        badgeClass: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30',
+        borderClass: 'border-emerald-500/50',
+        textClass: 'text-emerald-400',
+        desc: 'Her gece yaşayan bir oyuncuyu Vampir saldırısına karşı korursun. Doğru kişiyi korursan o gece kimse ölmez.'
+      },
+      jester: {
+        id: 'jester',
+        name: 'Jester',
+        team: 'Tarafsız',
+        teamKey: 'neutral',
+        color: '#a855f7',
+        badgeClass: 'bg-purple-500/15 text-purple-400 border-purple-500/30',
+        borderClass: 'border-purple-500/50',
+        textClass: 'text-purple-400',
+        desc: 'Tek başına oynarsın. Gündüz oylamasında köy tarafından asılırsan oyunu ANINDA tek başına kazanırsın! Gece Vampirlerce öldürülürsen kaybedersin.'
+      }
+    };
+
+    const DEFAULT_SETTINGS = {
+      vampireCount: 1,
+      doctorCount: 1,
+      jesterCount: 1,
+      nightDuration: 35,
+      dayDuration: 60,
+      votingDuration: 45,
+      doctorSelfProtect: true,
+      doctorConsecutiveProtect: false,
+      revealRoleOnDeath: true,
+      revealVotes: true
+    };
+
+    // =========================================================================
+    // 2. SVG ICONS (Lucide-style)
+    // =========================================================================
+    function getIcon(name, className = 'w-5 h-5') {
+      const icons = {
+        vampir: `<svg class="${className}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/><path d="M9 12l1.5 3L12 12l1.5 3L15 12" opacity="0.85"/></svg>`,
+        doktor: `<svg class="${className}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M12 8v8"/><path d="M8 12h8"/></svg>`,
+        jester: `<svg class="${className}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 16l3-9 6 5 6-5 3 9-3 3H6l-3-3z"/><circle cx="6" cy="6" r="1.2"/><circle cx="12" cy="4" r="1.2"/><circle cx="18" cy="6" r="1.2"/></svg>`,
+        koylu: `<svg class="${className}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9.5"/><path d="M9 21v-6a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v6"/></svg>`,
+        crown: `<svg class="${className}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m2 4 3 12h14l3-12-6 7-4-7-4 7-6-7zm3 16h14"/></svg>`,
+        copy: `<svg class="${className}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>`,
+        link: `<svg class="${className}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>`,
+        userPlus: `<svg class="${className}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="19" x2="19" y1="8" y2="14"/><line x1="22" x2="16" y1="11" y2="11"/></svg>`,
+        logOut: `<svg class="${className}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" x2="9" y1="12" y2="12"/></svg>`,
+        book: `<svg class="${className}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></svg>`,
+        eye: `<svg class="${className}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>`,
+        eyeOff: `<svg class="${className}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/><line x1="2" x2="22" y1="2" y2="22"/></svg>`,
+        clock: `<svg class="${className}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>`,
+        sun: `<svg class="${className}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>`,
+        moon: `<svg class="${className}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>`,
+        skull: `<svg class="${className}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="12" r="1"/><circle cx="15" cy="12" r="1"/><path d="M8 20v2h8v-2"/><path d="m12.5 17-.5-1-.5 1h1z"/><path d="M16 20a2 2 0 0 0 1.56-3.25 8 8 0 1 0-11.12 0A2 2 0 0 0 8 20"/></svg>`,
+        check: `<svg class="${className}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`,
+        x: `<svg class="${className}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>`,
+        shield: `<svg class="${className}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>`,
+        target: `<svg class="${className}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg>`,
+        play: `<svg class="${className}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 3 20 12 6 21 6 3"/></svg>`,
+        refresh: `<svg class="${className}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>`,
+        bot: `<svg class="${className}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/></svg>`,
+        info: `<svg class="${className}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>`
+      };
+      return icons[name] || '';
+    }
+
+    // =========================================================================
+    // 3. STATE
+    // =========================================================================
+    let db = null;
+    let auth = null;
+    let currentUser = null;
+    let roomUnsubscribe = null;
+    let timerInterval = null;
+    let hostActionLock = false;
+    let firebaseReady = false;
+    let firebaseError = null;
+
+    const state = {
+      nickname: '',
+      joinCode: '',
+      roomCode: null,
+      room: null,
+      roleCardFlipped: false,
+      peekRoleVisible: false,
+      isBusy: false,
+      timeLeft: 0
+    };
+
+    try {
+      state.nickname = localStorage.getItem('vk_nickname') || '';
+    } catch (_) {}
+
+    // Check URL ?oda=KOD
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const urlCode = params.get('oda');
+      if (urlCode) {
+        state.joinCode = sanitizeCode(urlCode);
+      }
+    } catch (_) {}
+
+    // =========================================================================
+    // 4. HELPERS
+    // =========================================================================
+    function sanitizeCode(val) {
+      return (val || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
+    }
+
+    function generateRoomCode() {
+      let code = '';
+      for (let i = 0; i < 6; i++) {
+        code += ROOM_CHARS[Math.floor(Math.random() * ROOM_CHARS.length)];
+      }
+      return code;
+    }
+
+    function escapeHtml(str) {
+      return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function shuffle(arr) {
+      const copy = [...arr];
+      for (let i = copy.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [copy[i], copy[j]] = [copy[j], copy[i]];
+      }
+      return copy;
+    }
+
+    function showToast(message, type = 'info') {
+      const container = document.getElementById('toast-container');
+      if (!container) return;
+      const el = document.createElement('div');
+      const colorMap = {
+        info: 'border-zinc-700 bg-[#15171e] text-zinc-100',
+        success: 'border-emerald-500/40 bg-[#10201a] text-emerald-200',
+        error: 'border-red-500/40 bg-[#231214] text-red-200',
+        warning: 'border-amber-500/40 bg-[#211a10] text-amber-200'
+      };
+      el.className = `pointer-events-auto px-4 py-3 rounded-xl border shadow-xl text-sm font-medium flex items-center gap-2.5 animate-fade-up ${colorMap[type] || colorMap.info}`;
+      el.innerHTML = `<span class="shrink-0">${type === 'success' ? getIcon('check', 'w-4 h-4 text-emerald-400') : type === 'error' ? getIcon('x', 'w-4 h-4 text-red-400') : getIcon('info', 'w-4 h-4 text-zinc-400')}</span><span>${escapeHtml(message)}</span>`;
+      container.appendChild(el);
+      setTimeout(() => {
+        el.style.opacity = '0';
+        el.style.transform = 'translateY(-6px)';
+        el.style.transition = 'all 0.25s ease';
+        setTimeout(() => el.remove(), 260);
+      }, 3000);
+    }
+
+    function copyText(text, successMsg = 'Kopyalandı!') {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        document.execCommand('copy');
+        showToast(successMsg, 'success');
+      } catch (e) {
+        showToast('Kopyalanamadı, lütfen elle seçin.', 'error');
+      }
+      document.body.removeChild(ta);
+    }
+
+    function openModal(html) {
+      const root = document.getElementById('modal-root');
+      const content = document.getElementById('modal-content');
+      content.innerHTML = html;
+      root.classList.remove('hidden');
+      root.classList.add('flex');
+    }
+
+    function closeModal() {
+      const root = document.getElementById('modal-root');
+      root.classList.add('hidden');
+      root.classList.remove('flex');
+    }
+
+    document.getElementById('modal-root').addEventListener('click', (e) => {
+      if (e.target.id === 'modal-root') closeModal();
+    });
+
+    function showRoleGuideModal() {
+      const roleCards = Object.values(ROLES).map(r => `
+        <div class="p-3.5 rounded-xl bg-[#0f1014] border ${r.borderClass} flex gap-3 items-start">
+          <div class="w-10 h-10 rounded-lg flex items-center justify-center shrink-0 ${r.badgeClass} border">
+            ${getIcon(r.id, 'w-5 h-5')}
+          </div>
+          <div class="min-w-0">
+            <div class="flex items-center gap-2 flex-wrap">
+              <h4 class="font-semibold text-sm ${r.textClass}">${r.name}</h4>
+              <span class="text-[11px] px-2 py-0.5 rounded-full border ${r.badgeClass}">${r.team}</span>
+            </div>
+            <p class="text-xs text-zinc-400 mt-1 leading-relaxed">${r.desc}</p>
+          </div>
+        </div>
+      `).join('');
+
+      openModal(`
+        <div class="p-5 border-b border-[#27272a] flex items-center justify-between">
+          <div class="flex items-center gap-2">
+            ${getIcon('book', 'w-5 h-5 text-red-400')}
+            <h3 class="font-bold text-base text-zinc-100">Rol Rehberi</h3>
+          </div>
+          <button onclick="window.appCloseModal()" class="p-2 rounded-lg text-zinc-400 hover:text-white hover:bg-zinc-800 transition">
+            ${getIcon('x', 'w-5 h-5')}
+          </button>
+        </div>
+        <div class="p-5 space-y-3 max-h-[65vh] overflow-y-auto">
+          ${roleCards}
+          <div class="p-3 rounded-xl bg-zinc-900/80 border border-zinc-800 text-xs text-zinc-400 leading-relaxed">
+            <strong class="text-zinc-200">Kazanma Şartları:</strong><br/>
+            • <span class="text-red-400">Vampir Takımı:</span> Yaşayan Vampir sayısı diğer yaşayanlara eşit veya fazla olursa.<br/>
+            • <span class="text-emerald-400">Köy Takımı:</span> Tüm Vampirler elenirse.<br/>
+            • <span class="text-purple-400">Jester:</span> Gündüz oylamasında asılırsa anında tek başına kazanır.
+          </div>
+        </div>
+        <div class="p-4 border-t border-[#27272a]">
+          <button onclick="window.appCloseModal()" class="w-full min-h-[44px] rounded-xl bg-zinc-800 hover:bg-zinc-700 text-sm font-semibold text-white transition">Anladım</button>
+        </div>
+      `);
+    }
+
+    function getRoomDocRef(code) {
+      return doc(db, 'artifacts', appId, 'public', 'data', 'rooms', code);
+    }
+
+    function isHost() {
+      return Boolean(state.room && currentUser && state.room.hostId === currentUser.uid);
+    }
+
+    function getPlayersArray(room = state.room) {
+      if (!room || !room.players) return [];
+      return Object.values(room.players).sort((a, b) => (a.joinedAt || 0) - (b.joinedAt || 0));
+    }
+
+    function getAlivePlayers(room = state.room) {
+      return getPlayersArray(room).filter(p => p.alive);
+    }
+
+    function updateBackgroundAtmosphere() {
+      const body = document.body;
+      body.classList.remove('ambient-bg', 'ambient-night', 'ambient-day');
+      if (!state.room || state.room.phase === 'lobby' || state.room.phase === 'reveal' || state.room.phase === 'ended') {
+        body.classList.add('ambient-bg');
+      } else if (state.room.phase === 'night') {
+        body.classList.add('ambient-night');
+      } else {
+        body.classList.add('ambient-day');
+      }
+    }
+
+    // =========================================================================
+    // 5. FIREBASE INIT
+    // =========================================================================
+    async function initFirebase() {
+      try {
+        const firebaseConfig = {
+          apiKey: "AIzaSyDvMzVpZlR62yeJPmJFaZxw6RUjMeLdUPU",
+          authDomain: "vampir-koylu-oyna.firebaseapp.com",
+          projectId: "vampir-koylu-oyna",
+          storageBucket: "vampir-koylu-oyna.firebasestorage.app",
+          messagingSenderId: "440780635534",
+          appId: "1:440780635534:web:68efb26b10e977934cf8df",
+          measurementId: "G-GXM9F286KT"
+        };
+
+        const app = initializeApp(firebaseConfig);
+        db = getFirestore(app);
+        auth = getAuth(app);
+
+        await signInAnonymously(auth);
+
+        currentUser = auth.currentUser;
+        if (!currentUser) {
+          await new Promise((resolve) => {
+            const unsub = onAuthStateChanged(auth, (u) => {
+              if (u) {
+                currentUser = u;
+                unsub();
+                resolve();
+              }
+            });
+          });
+        }
+
+        firebaseReady = true;
+
+        // Reconnect to saved room if any
+        let savedRoom = null;
+        try {
+          savedRoom = localStorage.getItem('vk_roomCode');
+        } catch (_) {}
+
+        if (savedRoom && !state.joinCode) {
+          await tryReconnectRoom(savedRoom);
+        }
+      } catch (err) {
+        console.error('Firebase init error:', err);
+        firebaseError = err?.message || 'Sunucuya bağlanılamadı.';
+      } finally {
+        render();
+        startTimerLoop();
+      }
+    }
+
+    async function tryReconnectRoom(code) {
+      if (!currentUser || !db) return;
+      try {
+        const snap = await getDoc(getRoomDocRef(code));
+        if (snap.exists()) {
+          const data = snap.data();
+          if (data.players && data.players[currentUser.uid]) {
+            subscribeToRoom(code);
+          } else {
+            try { localStorage.removeItem('vk_roomCode'); } catch (_) {}
+          }
+        } else {
+          try { localStorage.removeItem('vk_roomCode'); } catch (_) {}
+        }
+      } catch (_) {}
+    }
+
+    // =========================================================================
+    // 6. ROOM ACTIONS (CREATE / JOIN / LEAVE / SUBSCRIBE)
+    // =========================================================================
+    function subscribeToRoom(code) {
+      if (roomUnsubscribe) {
+        roomUnsubscribe();
+        roomUnsubscribe = null;
+      }
+      state.roomCode = code;
+      try { localStorage.setItem('vk_roomCode', code); } catch (_) {}
+
+      roomUnsubscribe = onSnapshot(
+        getRoomDocRef(code),
+        (snap) => {
+          if (!snap.exists()) {
+            showToast('Oda kapatıldı veya bulunamadı.', 'warning');
+            cleanupRoomState();
+            render();
+            return;
+          }
+          const prevPhase = state.room?.phase;
+          const prevRound = state.room?.round;
+          const data = snap.data();
+
+          // Check if kicked
+          if (currentUser && (!data.players || !data.players[currentUser.uid])) {
+            showToast('Odadan çıkarıldın.', 'warning');
+            cleanupRoomState();
+            render();
+            return;
+          }
+
+          state.room = data;
+          if (prevPhase !== data.phase || prevRound !== data.round) {
+            state.roleCardFlipped = false;
+            state.peekRoleVisible = false;
+          }
+
+          updateBackgroundAtmosphere();
+          render();
+
+          // Host handles automatic phase progression & bot actions
+          if (isHost()) {
+            runHostChecks();
+          }
+        },
+        (error) => {
+          console.error('onSnapshot error:', error);
+          showToast('Oda bağlantısında hata oluştu. Lütfen sayfayı yenileyin.', 'error');
+        }
+      );
+    }
+
+    function cleanupRoomState() {
+      if (roomUnsubscribe) {
+        roomUnsubscribe();
+        roomUnsubscribe = null;
+      }
+      state.roomCode = null;
+      state.room = null;
+      state.roleCardFlipped = false;
+      state.peekRoleVisible = false;
+      try { localStorage.removeItem('vk_roomCode'); } catch (_) {}
+      updateBackgroundAtmosphere();
+    }
+
+    function validateNickname() {
+      const nick = state.nickname.trim();
+      if (nick.length < 2) {
+        showToast('Takma adın en az 2 karakter olmalı.', 'warning');
+        return null;
+      }
+      if (nick.length > 16) {
+        showToast('Takma adın en fazla 16 karakter olabilir.', 'warning');
+        return null;
+      }
+      try { localStorage.setItem('vk_nickname', nick); } catch (_) {}
+      return nick;
+    }
+
+    async function createRoom() {
+      if (!firebaseReady || !currentUser) {
+        showToast(firebaseError || 'Bağlantı henüz hazır değil.', 'error');
+        return;
+      }
+      const nick = validateNickname();
+      if (!nick) return;
+
+      state.isBusy = true;
+      render();
+      try {
+        let code = generateRoomCode();
+        // Ensure uniqueness
+        for (let i = 0; i < 4; i++) {
+          const check = await getDoc(getRoomDocRef(code));
+          if (!check.exists()) break;
+          code = generateRoomCode();
+        }
+
+        const roomData = {
+          code,
+          hostId: currentUser.uid,
+          phase: 'lobby',
+          round: 0,
+          phaseEndsAt: 0,
+          createdAt: Date.now(),
+          settings: { ...DEFAULT_SETTINGS },
+          players: {
+            [currentUser.uid]: {
+              id: currentUser.uid,
+              name: nick,
+              isBot: false,
+              alive: true,
+              role: null,
+              ready: false,
+              joinedAt: Date.now()
+            }
+          },
+          nightActions: { vampire: {}, doctor: {} },
+          lastDoctorTargets: {},
+          votes: {},
+          lastNightResult: null,
+          lastVoteResult: null,
+          winner: null,
+          history: []
+        };
+
+        await setDoc(getRoomDocRef(code), roomData);
+        subscribeToRoom(code);
+        showToast(`Oda oluşturuldu: ${code}`, 'success');
+      } catch (err) {
+        console.error('createRoom error:', err);
+        showToast('Oda oluşturulurken bir hata oluştu.', 'error');
+      } finally {
+        state.isBusy = false;
+        render();
+      }
+    }
+
+    async function joinRoom() {
+      if (!firebaseReady || !currentUser) {
+        showToast(firebaseError || 'Bağlantı henüz hazır değil.', 'error');
+        return;
+      }
+      const nick = validateNickname();
+      if (!nick) return;
+
+      const code = sanitizeCode(state.joinCode);
+      if (code.length !== 6) {
+        showToast('Lütfen 6 haneli geçerli bir oda kodu gir.', 'warning');
+        return;
+      }
+
+      state.isBusy = true;
+      render();
+      try {
+        const ref = getRoomDocRef(code);
+        const snap = await getDoc(ref);
+        if (!snap.exists()) {
+          showToast('Bu koda ait bir oda bulunamadı.', 'error');
+          return;
+        }
+        const data = snap.data();
+        const alreadyIn = data.players && data.players[currentUser.uid];
+
+        if (data.phase !== 'lobby' && !alreadyIn) {
+          showToast('Bu odada oyun zaten başlamış.', 'warning');
+          return;
+        }
+
+        if (!alreadyIn) {
+          await updateDoc(ref, {
+            [`players.${currentUser.uid}`]: {
+              id: currentUser.uid,
+              name: nick,
+              isBot: false,
+              alive: true,
+              role: null,
+              ready: false,
+              joinedAt: Date.now()
+            }
+          });
+        } else {
+          await updateDoc(ref, {
+            [`players.${currentUser.uid}.name`]: nick
+          });
+        }
+
+        subscribeToRoom(code);
+        showToast('Odaya katıldın!', 'success');
+      } catch (err) {
+        console.error('joinRoom error:', err);
+        showToast('Odaya katılırken bir hata oluştu.', 'error');
+      } finally {
+        state.isBusy = false;
+        render();
+      }
+    }
+
+    async function leaveRoom() {
+      if (!state.roomCode || !currentUser) {
+        cleanupRoomState();
+        render();
+        return;
+      }
+      const code = state.roomCode;
+      const room = state.room;
+      try {
+        const ref = getRoomDocRef(code);
+        const players = { ...(room.players || {}) };
+        delete players[currentUser.uid];
+
+        const updates = { players };
+
+        // Transfer host to next real player if host leaves
+        if (room.hostId === currentUser.uid) {
+          const remainingHumans = Object.values(players)
+            .filter(p => !p.isBot)
+            .sort((a, b) => (a.joinedAt || 0) - (b.joinedAt || 0));
+          if (remainingHumans.length > 0) {
+            updates.hostId = remainingHumans[0].id;
+          }
+        }
+        await updateDoc(ref, updates);
+      } catch (_) {}
+      cleanupRoomState();
+      render();
+    }
+
+    // =========================================================================
+    // 7. LOBBY CONTROLS (HOST)
+    // =========================================================================
+    async function addBot() {
+      if (!isHost() || state.room.phase !== 'lobby') return;
+      const existingNames = new Set(getPlayersArray().map(p => p.name));
+      const available = BOT_NAMES.filter(n => !existingNames.has(n));
+      const botName = available.length > 0
+        ? available[Math.floor(Math.random() * available.length)]
+        : `Bot ${Math.floor(Math.random() * 90 + 10)}`;
+      const botId = `bot_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+
+      try {
+        await updateDoc(getRoomDocRef(state.roomCode), {
+          [`players.${botId}`]: {
+            id: botId,
+            name: botName,
+            isBot: true,
+            alive: true,
+            role: null,
+            ready: true,
+            joinedAt: Date.now()
+          }
+        });
+      } catch (err) {
+        showToast('Bot eklenemedi.', 'error');
+      }
+    }
+
+    async function kickPlayer(playerId) {
+      if (!isHost() || playerId === currentUser.uid) return;
+      try {
+        const players = { ...(state.room.players || {}) };
+        delete players[playerId];
+        await updateDoc(getRoomDocRef(state.roomCode), { players });
+      } catch (err) {
+        showToast('Oyuncu çıkarılamadı.', 'error');
+      }
+    }
+
+    async function updateSetting(key, value) {
+      if (!isHost()) return;
+      try {
+        await updateDoc(getRoomDocRef(state.roomCode), {
+          [`settings.${key}`]: value
+        });
+      } catch (err) {
+        showToast('Ayar güncellenemedi.', 'error');
+      }
+    }
+
+    function getRoleValidation(room = state.room) {
+      const players = getPlayersArray(room);
+      const total = players.length;
+      const s = room?.settings || DEFAULT_SETTINGS;
+      const vampires = s.vampireCount || 1;
+      const doctors = s.doctorCount || 0;
+      const jesters = s.jesterCount || 0;
+      const villagers = total - (vampires + doctors + jesters);
+
+      if (total < 4) return { valid: false, villagers, reason: 'Oyunu başlatmak için en az 4 oyuncu gerekli.' };
+      if (vampires < 1) return { valid: false, villagers, reason: 'En az 1 Vampir olmalı.' };
+      if (vampires >= total - vampires) return { valid: false, villagers, reason: 'Vampir sayısı diğer oyuncuların sayısından az olmalı.' };
+      if (villagers < 0) return { valid: false, villagers, reason: 'Seçilen rol sayısı toplam oyuncu sayısını aşıyor.' };
+      return { valid: true, villagers, reason: '' };
+    }
+
+    async function startGame() {
+      if (!isHost()) return;
+      const check = getRoleValidation();
+      if (!check.valid) {
+        showToast(check.reason, 'warning');
+        return;
+      }
+
+      const players = getPlayersArray();
+      const s = state.room.settings || DEFAULT_SETTINGS;
+
+      const rolePool = [];
+      for (let i = 0; i < s.vampireCount; i++) rolePool.push('vampir');
+      for (let i = 0; i < s.doctorCount; i++) rolePool.push('doktor');
+      for (let i = 0; i < s.jesterCount; i++) rolePool.push('jester');
+      while (rolePool.length < players.length) rolePool.push('koylu');
+
+      const assigned = shuffle(rolePool);
+      const updatedPlayers = {};
+      players.forEach((p, idx) => {
+        updatedPlayers[p.id] = {
+          ...p,
+          alive: true,
+          role: assigned[idx],
+          ready: p.isBot ? true : false
+        };
+      });
+
+      try {
+        await updateDoc(getRoomDocRef(state.roomCode), {
+          phase: 'reveal',
+          round: 1,
+          phaseEndsAt: Date.now() + 25000,
+          players: updatedPlayers,
+          nightActions: { vampire: {}, doctor: {} },
+          lastDoctorTargets: {},
+          votes: {},
+          lastNightResult: null,
+          lastVoteResult: null,
+          winner: null,
+          history: []
+        });
+      } catch (err) {
+        console.error(err);
+        showToast('Oyun başlatılamadı.', 'error');
+      }
+    }
+
+    async function resetToLobby() {
+      if (!isHost()) return;
+      const players = getPlayersArray();
+      const updatedPlayers = {};
+      players.forEach(p => {
+        updatedPlayers[p.id] = {
+          ...p,
+          alive: true,
+          role: null,
+          ready: false
+        };
+      });
+
+      try {
+        await updateDoc(getRoomDocRef(state.roomCode), {
+          phase: 'lobby',
+          round: 0,
+          phaseEndsAt: 0,
+          players: updatedPlayers,
+          nightActions: { vampire: {}, doctor: {} },
+          lastDoctorTargets: {},
+          votes: {},
+          lastNightResult: null,
+          lastVoteResult: null,
+          winner: null,
+          history: []
+        });
+      } catch (err) {
+        showToast('Yeni oyun başlatılamadı.', 'error');
+      }
+    }
+
+    // =========================================================================
+    // 8. GAMEPLAY PLAYER ACTIONS
+    // =========================================================================
+    async function markReady() {
+      if (!currentUser || !state.roomCode) return;
+      try {
+        await updateDoc(getRoomDocRef(state.roomCode), {
+          [`players.${currentUser.uid}.ready`]: true
+        });
+      } catch (_) {}
+    }
+
+    async function submitNightAction(roleType, targetId) {
+      if (!currentUser || !state.roomCode || state.room.phase !== 'night') return;
+      const me = state.room.players[currentUser.uid];
+      if (!me || !me.alive) return;
+      try {
+        await updateDoc(getRoomDocRef(state.roomCode), {
+          [`nightActions.${roleType}.${currentUser.uid}`]: targetId
+        });
+      } catch (err) {
+        showToast('Hamle kaydedilemedi.', 'error');
+      }
+    }
+
+    async function submitVote(targetId) {
+      if (!currentUser || !state.roomCode || state.room.phase !== 'voting') return;
+      const me = state.room.players[currentUser.uid];
+      if (!me || !me.alive) return;
+      try {
+        await updateDoc(getRoomDocRef(state.roomCode), {
+          [`votes.${currentUser.uid}`]: targetId
+        });
+      } catch (err) {
+        showToast('Oy gönderilemedi.', 'error');
+      }
+    }
+
+    // =========================================================================
+    // 9. HOST STATE MACHINE & BOT AI
+    // =========================================================================
+    function startTimerLoop() {
+      if (timerInterval) clearInterval(timerInterval);
+      timerInterval = setInterval(() => {
+        if (!state.room || !state.room.phaseEndsAt) {
+          state.timeLeft = 0;
+          return;
+        }
+        const remaining = Math.max(0, Math.ceil((state.room.phaseEndsAt - Date.now()) / 1000));
+        if (remaining !== state.timeLeft) {
+          state.timeLeft = remaining;
+          const timerEl = document.getElementById('phase-timer');
+          if (timerEl) {
+            timerEl.textContent = `${remaining}s`;
+            if (remaining <= 5 && remaining > 0) {
+              timerEl.classList.add('text-red-400');
+            }
+          }
+          if (remaining === 0 && isHost()) {
+            runHostChecks(true);
+          }
+        }
+      }, 400);
+    }
+
+    async function runHostChecks(timeExpired = false) {
+      if (!isHost() || !state.room || hostActionLock) return;
+      const room = state.room;
+      const phase = room.phase;
+
+      try {
+        if (phase === 'reveal') {
+          const allReady = getPlayersArray(room).every(p => p.isBot || p.ready);
+          if (allReady || timeExpired) {
+            await hostBeginNight(room.round || 1);
+          }
+        } else if (phase === 'night') {
+          // Ensure bots act
+          await hostPerformBotNightActions(room);
+
+          const alive = getAlivePlayers(room);
+          const aliveVampires = alive.filter(p => p.role === 'vampir');
+          const aliveDoctors = alive.filter(p => p.role === 'doktor');
+
+          const vActions = room.nightActions?.vampire || {};
+          const dActions = room.nightActions?.doctor || {};
+
+          const allVampiresActed = aliveVampires.every(p => Boolean(vActions[p.id]));
+          const allDoctorsActed = aliveDoctors.every(p => Boolean(dActions[p.id]));
+
+          if ((allVampiresActed && allDoctorsActed) || timeExpired) {
+            await hostResolveNight(room);
+          }
+        } else if (phase === 'day') {
+          if (timeExpired) {
+            await hostBeginVoting();
+          }
+        } else if (phase === 'voting') {
+          await hostPerformBotVotes(room);
+          const alive = getAlivePlayers(room);
+          const votes = room.votes || {};
+          const allVoted = alive.every(p => Boolean(votes[p.id]));
+          if (allVoted || timeExpired) {
+            await hostResolveVoting(room);
+          }
+        } else if (phase === 'vote_result') {
+          if (timeExpired) {
+            await hostBeginNight((room.round || 1) + 1);
+          }
+        }
+      } catch (err) {
+        console.error('hostCheck error:', err);
+      }
+    }
+
+    async function hostBeginNight(roundNumber) {
+      hostActionLock = true;
+      try {
+        const s = state.room.settings || DEFAULT_SETTINGS;
+        await updateDoc(getRoomDocRef(state.roomCode), {
+          phase: 'night',
+          round: roundNumber,
+          phaseEndsAt: Date.now() + (s.nightDuration || 35) * 1000,
+          nightActions: { vampire: {}, doctor: {} },
+          votes: {}
+        });
+      } finally {
+        hostActionLock = false;
+      }
+    }
+
+    async function hostPerformBotNightActions(room) {
+      const alive = getAlivePlayers(room);
+      const s = room.settings || DEFAULT_SETTINGS;
+      const updates = {};
+      let hasUpdates = false;
+
+      // Vampire bots
+      const vActions = room.nightActions?.vampire || {};
+      const vTargets = alive.filter(p => p.role !== 'vampir');
+      alive.filter(p => p.isBot && p.role === 'vampir' && !vActions[p.id]).forEach(bot => {
+        if (vTargets.length > 0) {
+          const pick = vTargets[Math.floor(Math.random() * vTargets.length)];
+          updates[`nightActions.vampire.${bot.id}`] = pick.id;
+          hasUpdates = true;
+        }
+      });
+
+      // Doctor bots
+      const dActions = room.nightActions?.doctor || {};
+      const lastDoctorTargets = room.lastDoctorTargets || {};
+      alive.filter(p => p.isBot && p.role === 'doktor' && !dActions[p.id]).forEach(bot => {
+        let dTargets = alive.filter(p => {
+          if (!s.doctorSelfProtect && p.id === bot.id) return false;
+          if (!s.doctorConsecutiveProtect && lastDoctorTargets[bot.id] === p.id) return false;
+          return true;
+        });
+        if (dTargets.length === 0) dTargets = alive;
+        const pick = dTargets[Math.floor(Math.random() * dTargets.length)];
+        updates[`nightActions.doctor.${bot.id}`] = pick.id;
+        hasUpdates = true;
+      });
+
+      if (hasUpdates) {
+        hostActionLock = true;
+        try {
+          await updateDoc(getRoomDocRef(state.roomCode), updates);
+        } finally {
+          hostActionLock = false;
+        }
+      }
+    }
+
+    async function hostResolveNight(room) {
+      hostActionLock = true;
+      try {
+        const s = room.settings || DEFAULT_SETTINGS;
+        const players = room.players || {};
+        const vActions = Object.values(room.nightActions?.vampire || {});
+        const dActionsObj = room.nightActions?.doctor || {};
+        const dTargets = new Set(Object.values(dActionsObj));
+
+        // Vampire majority / random tie-break
+        let victimId = null;
+        if (vActions.length > 0) {
+          const counts = {};
+          vActions.forEach(id => { counts[id] = (counts[id] || 0) + 1; });
+          const maxCount = Math.max(...Object.values(counts));
+          const topTargets = Object.keys(counts).filter(id => counts[id] === maxCount);
+          victimId = topTargets[Math.floor(Math.random() * topTargets.length)];
+        }
+
+        let saved = false;
+        let killedPlayer = null;
+        const updatedPlayers = { ...players };
+
+        if (victimId && players[victimId] && players[victimId].alive) {
+          if (dTargets.has(victimId)) {
+            saved = true;
+          } else {
+            updatedPlayers[victimId] = { ...players[victimId], alive: false };
+            killedPlayer = updatedPlayers[victimId];
+          }
+        }
+
+        // Save doctor's last targets for consecutive rule
+        const newLastDoctorTargets = { ...(room.lastDoctorTargets || {}) };
+        Object.entries(dActionsObj).forEach(([docId, targetId]) => {
+          newLastDoctorTargets[docId] = targetId;
+        });
+
+        const nightResult = {
+          round: room.round,
+          killedId: killedPlayer ? killedPlayer.id : null,
+          killedName: killedPlayer ? killedPlayer.name : null,
+          killedRole: killedPlayer ? killedPlayer.role : null,
+          saved
+        };
+
+        // History entry
+        let logText = '';
+        if (saved && victimId && players[victimId]) {
+          logText = `${room.round}. Gece: ${players[victimId].name} hedef alındı, Doktor korudu → kimse ölmedi.`;
+        } else if (killedPlayer) {
+          logText = `${room.round}. Gece: ${killedPlayer.name} (${ROLES[killedPlayer.role]?.name || ''}) Vampirler tarafından öldürüldü.`;
+        } else {
+          logText = `${room.round}. Gece: Sessiz geçti, kimse ölmedi.`;
+        }
+        const history = [...(room.history || []), logText];
+
+        // Check win conditions
+        const winCheck = checkWinConditions(updatedPlayers);
+        if (winCheck) {
+          await updateDoc(getRoomDocRef(state.roomCode), {
+            phase: 'ended',
+            players: updatedPlayers,
+            lastDoctorTargets: newLastDoctorTargets,
+            lastNightResult: nightResult,
+            winner: winCheck,
+            history,
+            phaseEndsAt: 0
+          });
+        } else {
+          await updateDoc(getRoomDocRef(state.roomCode), {
+            phase: 'day',
+            players: updatedPlayers,
+            lastDoctorTargets: newLastDoctorTargets,
+            lastNightResult: nightResult,
+            history,
+            phaseEndsAt: Date.now() + (s.dayDuration || 60) * 1000
+          });
+        }
+      } finally {
+        hostActionLock = false;
+      }
+    }
+
+    async function hostBeginVoting() {
+      hostActionLock = true;
+      try {
+        const s = state.room.settings || DEFAULT_SETTINGS;
+        await updateDoc(getRoomDocRef(state.roomCode), {
+          phase: 'voting',
+          votes: {},
+          phaseEndsAt: Date.now() + (s.votingDuration || 45) * 1000
+        });
+      } finally {
+        hostActionLock = false;
+      }
+    }
+
+    async function hostPerformBotVotes(room) {
+      const alive = getAlivePlayers(room);
+      const votes = room.votes || {};
+      const updates = {};
+      let hasUpdates = false;
+
+      alive.filter(p => p.isBot && !votes[p.id]).forEach(bot => {
+        const candidates = alive.filter(p => p.id !== bot.id);
+        // Slight chance to skip
+        if (candidates.length === 0 || Math.random() < 0.18) {
+          updates[`votes.${bot.id}`] = 'skip';
+        } else {
+          const pick = candidates[Math.floor(Math.random() * candidates.length)];
+          updates[`votes.${bot.id}`] = pick.id;
+        }
+        hasUpdates = true;
+      });
+
+      if (hasUpdates) {
+        hostActionLock = true;
+        try {
+          await updateDoc(getRoomDocRef(state.roomCode), updates);
+        } finally {
+          hostActionLock = false;
+        }
+      }
+    }
+
+    async function hostResolveVoting(room) {
+      hostActionLock = true;
+      try {
+        const players = room.players || {};
+        const votes = room.votes || {};
+        const counts = {};
+
+        Object.values(votes).forEach(targetId => {
+          counts[targetId] = (counts[targetId] || 0) + 1;
+        });
+
+        let eliminatedId = null;
+        let isTie = false;
+        const entries = Object.entries(counts);
+        if (entries.length > 0) {
+          entries.sort((a, b) => b[1] - a[1]);
+          const topCount = entries[0][1];
+          const topTargets = entries.filter(e => e[1] === topCount).map(e => e[0]);
+          if (topTargets.length === 1 && topTargets[0] !== 'skip') {
+            eliminatedId = topTargets[0];
+          } else if (topTargets.length > 1) {
+            isTie = true;
+          }
+        }
+
+        const updatedPlayers = { ...players };
+        let eliminatedPlayer = null;
+        if (eliminatedId && updatedPlayers[eliminatedId]) {
+          updatedPlayers[eliminatedId] = { ...updatedPlayers[eliminatedId], alive: false };
+          eliminatedPlayer = updatedPlayers[eliminatedId];
+        }
+
+        const voteResult = {
+          round: room.round,
+          eliminatedId: eliminatedPlayer ? eliminatedPlayer.id : null,
+          eliminatedName: eliminatedPlayer ? eliminatedPlayer.name : null,
+          eliminatedRole: eliminatedPlayer ? eliminatedPlayer.role : null,
+          isTie,
+          votesSnapshot: votes
+        };
+
+        let logText = '';
+        if (eliminatedPlayer) {
+          logText = `${room.round}. Gündüz: ${eliminatedPlayer.name} (${ROLES[eliminatedPlayer.role]?.name || ''}) oylamayla asıldı.`;
+        } else if (isTie) {
+          logText = `${room.round}. Gündüz: Oylamada eşitlik çıktı, kimse asılmadı.`;
+        } else {
+          logText = `${room.round}. Gündüz: Köy pas geçti, kimse asılmadı.`;
+        }
+        const history = [...(room.history || []), logText];
+
+        // Jester instant win!
+        if (eliminatedPlayer && eliminatedPlayer.role === 'jester') {
+          await updateDoc(getRoomDocRef(state.roomCode), {
+            phase: 'ended',
+            players: updatedPlayers,
+            lastVoteResult: voteResult,
+            winner: {
+              team: 'jester',
+              title: 'Jester Kazandı!',
+              subtitle: `${eliminatedPlayer.name} kendini astırarak oyunu tek başına kazandı!`
+            },
+            history,
+            phaseEndsAt: 0
+          });
+          return;
+        }
+
+        const winCheck = checkWinConditions(updatedPlayers);
+        if (winCheck) {
+          await updateDoc(getRoomDocRef(state.roomCode), {
+            phase: 'ended',
+            players: updatedPlayers,
+            lastVoteResult: voteResult,
+            winner: winCheck,
+            history,
+            phaseEndsAt: 0
+          });
+        } else {
+          await updateDoc(getRoomDocRef(state.roomCode), {
+            phase: 'vote_result',
+            players: updatedPlayers,
+            lastVoteResult: voteResult,
+            history,
+            phaseEndsAt: Date.now() + 9000
+          });
+        }
+      } finally {
+        hostActionLock = false;
+      }
+    }
+
+    function checkWinConditions(playersObj) {
+      const alive = Object.values(playersObj).filter(p => p.alive);
+      const aliveVampires = alive.filter(p => p.role === 'vampir').length;
+      const aliveOthers = alive.length - aliveVampires;
+
+      if (aliveVampires === 0) {
+        return {
+          team: 'village',
+          title: 'Köy Takımı Kazandı!',
+          subtitle: 'Tüm Vampirler elendi ve köy tekrar huzura kavuştu.'
+        };
+      }
+      if (aliveVampires >= aliveOthers) {
+        return {
+          team: 'vampire',
+          title: 'Vampir Takımı Kazandı!',
+          subtitle: 'Karanlık çöktü; Vampirler köyde üstünlüğü ele geçirdi.'
+        };
+      }
+      return null;
+    }
+
+    // =========================================================================
+    // 10. RENDERING
+    // =========================================================================
+    function render() {
+      const app = document.getElementById('app');
+      if (!app) return;
+
+      if (firebaseError && !state.room) {
+        app.innerHTML = renderErrorScreen();
+        return;
+      }
+      if (!firebaseReady && !state.room) {
+        return;
+      }
+      if (!state.room) {
+        app.innerHTML = renderHomeScreen();
+        bindHomeInputs();
+        return;
+      }
+
+      switch (state.room.phase) {
+        case 'lobby':
+          app.innerHTML = renderLobby();
+          break;
+        case 'reveal':
+          app.innerHTML = renderRevealPhase();
+          break;
+        case 'night':
+          app.innerHTML = renderNightPhase();
+          break;
+        case 'day':
+          app.innerHTML = renderDayPhase();
+          break;
+        case 'voting':
+          app.innerHTML = renderVotingPhase();
+          break;
+        case 'vote_result':
+          app.innerHTML = renderVoteResultPhase();
+          break;
+        case 'ended':
+          app.innerHTML = renderEndedPhase();
+          break;
+        default:
+          app.innerHTML = renderLobby();
+      }
+    }
+
+    function renderErrorScreen() {
+      return `
+        <div class="w-full max-w-md mx-auto bg-[#15171e] border border-red-500/30 rounded-2xl p-6 text-center shadow-2xl">
+          <div class="w-12 h-12 rounded-xl bg-red-500/15 text-red-400 flex items-center justify-center mx-auto mb-4">
+            ${getIcon('x', 'w-6 h-6')}
+          </div>
+          <h2 class="text-lg font-bold text-white mb-2">Bağlantı Kurulamadı</h2>
+          <p class="text-sm text-zinc-400 mb-5">${escapeHtml(firebaseError)}</p>
+          <button onclick="location.reload()" class="w-full min-h-[44px] rounded-xl bg-red-600 hover:bg-red-500 text-white font-semibold text-sm transition">Tekrar Dene</button>
+        </div>
+      `;
+    }
+
+    function renderHomeScreen() {
+      return `
+        <div class="w-full max-w-md mx-auto animate-fade-up">
+          <div class="bg-[#15171e]/95 border border-[#27272a] rounded-3xl p-6 sm:p-8 shadow-2xl relative overflow-hidden">
+            <div class="absolute -top-24 left-1/2 -translate-x-1/2 w-64 h-40 bg-red-600/20 blur-3xl pointer-events-none"></div>
+
+            <div class="relative text-center mb-7">
+              <div class="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-red-600/15 border border-red-500/30 text-red-500 mb-4 shadow-inner">
+                ${getIcon('vampir', 'w-8 h-8')}
+              </div>
+              <h1 class="font-serif text-3xl sm:text-4xl font-extrabold tracking-tight text-white">Vampir Köylü</h1>
+              <p class="text-sm text-zinc-400 mt-2.5 leading-relaxed">
+                Arkadaşlarınla gerçek zamanlı çıkarım ve blöf oyunu. Karanlık çökmeden Vampir'i bulabilir misin?
+              </p>
+            </div>
+
+            <div class="space-y-5 relative">
+              <!-- Nickname -->
+              <div>
+                <label for="input-nickname" class="block text-xs font-semibold uppercase tracking-wider text-zinc-400 mb-2">
+                  Takma Adın (Nickname)
+                </label>
+                <input
+                  id="input-nickname"
+                  type="text"
+                  maxlength="16"
+                  value="${escapeHtml(state.nickname)}"
+                  placeholder="Örn. GeceAvcısı"
+                  class="w-full min-h-[48px] px-4 rounded-xl bg-[#0f1014] border border-[#27272a] focus:border-red-500/70 focus:ring-2 focus:ring-red-500/20 outline-none text-zinc-100 placeholder-zinc-600 text-sm transition"
+                />
+              </div>
+
+              <!-- Create Room -->
+              <button
+                onclick="window.appCreateRoom()"
+                ${state.isBusy ? 'disabled' : ''}
+                class="w-full min-h-[50px] rounded-xl bg-red-600 hover:bg-red-500 active:scale-[0.99] disabled:opacity-60 text-white font-semibold text-sm shadow-lg shadow-red-900/30 transition flex items-center justify-center gap-2 glow-red"
+              >
+                ${getIcon('play', 'w-4 h-4')}
+                <span>Oda Oluştur</span>
+              </button>
+
+              <!-- Divider -->
+              <div class="flex items-center gap-3 py-1">
+                <div class="h-px flex-1 bg-[#27272a]"></div>
+                <span class="text-xs font-medium text-zinc-500 uppercase tracking-widest">veya</span>
+                <div class="h-px flex-1 bg-[#27272a]"></div>
+              </div>
+
+              <!-- Join Room -->
+              <div class="space-y-2.5">
+                <label for="input-code" class="block text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                  Odaya Katıl
+                </label>
+                <input
+                  id="input-code"
+                  type="text"
+                  maxlength="6"
+                  value="${escapeHtml(state.joinCode)}"
+                  placeholder="ODA KODU (ör. K7M4P2)"
+                  class="w-full min-h-[48px] px-4 rounded-xl bg-[#0f1014] border border-[#27272a] focus:border-zinc-500 focus:ring-2 focus:ring-zinc-500/20 outline-none text-zinc-100 placeholder-zinc-600 text-center font-mono tracking-[0.25em] text-base uppercase transition"
+                />
+                <button
+                  onclick="window.appJoinRoom()"
+                  ${state.isBusy ? 'disabled' : ''}
+                  class="w-full min-h-[48px] rounded-xl bg-zinc-800 hover:bg-zinc-700 active:scale-[0.99] disabled:opacity-60 border border-zinc-700/80 text-zinc-100 font-semibold text-sm transition"
+                >
+                  Odaya Katıl
+                </button>
+              </div>
+            </div>
+
+            <!-- Role Guide Trigger -->
+            <div class="mt-7 pt-5 border-t border-[#27272a] flex justify-center">
+              <button
+                onclick="window.appShowRoleGuide()"
+                class="inline-flex items-center gap-2 text-xs font-medium text-zinc-400 hover:text-zinc-200 transition px-3 py-2 rounded-lg hover:bg-zinc-800/60"
+              >
+                ${getIcon('book', 'w-4 h-4 text-red-400')}
+                <span>Rol Rehberi (4 Rol)</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function bindHomeInputs() {
+      const nickInput = document.getElementById('input-nickname');
+      const codeInput = document.getElementById('input-code');
+      if (nickInput) {
+        nickInput.addEventListener('input', (e) => {
+          state.nickname = e.target.value;
+        });
+      }
+      if (codeInput) {
+        codeInput.addEventListener('input', (e) => {
+          const clean = sanitizeCode(e.target.value);
+          state.joinCode = clean;
+          if (e.target.value !== clean) e.target.value = clean;
+        });
+      }
+    }
+
+    function renderRolePeekButton() {
+      const me = state.room?.players?.[currentUser?.uid];
+      if (!me || !me.role) return '';
+      const role = ROLES[me.role];
+      return `
+        <div class="mt-4">
+          <button
+            onclick="window.appTogglePeekRole()"
+            class="w-full min-h-[44px] rounded-xl border border-[#27272a] bg-[#15171e] hover:bg-zinc-800/80 text-xs font-medium text-zinc-300 flex items-center justify-center gap-2 transition"
+          >
+            ${state.peekRoleVisible ? getIcon('eyeOff', 'w-4 h-4') : getIcon('eye', 'w-4 h-4')}
+            <span>${state.peekRoleVisible ? 'Rolümü Gizle' : 'Rolümü Göster'}</span>
+          </button>
+          ${state.peekRoleVisible ? `
+            <div class="mt-2 p-3.5 rounded-xl bg-[#0f1014] border ${role.borderClass} flex items-center gap-3 animate-fade-up">
+              <div class="w-10 h-10 rounded-lg flex items-center justify-center border ${role.badgeClass}">
+                ${getIcon(role.id, 'w-5 h-5')}
+              </div>
+              <div class="min-w-0">
+                <div class="flex items-center gap-2">
+                  <span class="font-bold text-sm ${role.textClass}">${role.name}</span>
+                  <span class="text-[11px] px-2 py-0.5 rounded-full border ${role.badgeClass}">${role.team}</span>
+                </div>
+                <p class="text-xs text-zinc-400 mt-0.5">${role.desc}</p>
+              </div>
+            </div>
+          ` : ''}
+        </div>
+      `;
+    }
+
+    function renderLobby() {
+      const room = state.room;
+      const players = getPlayersArray(room);
+      const s = room.settings || DEFAULT_SETTINGS;
+      const host = isHost();
+      const validation = getRoleValidation(room);
+
+      const playerRows = players.map(p => {
+        const isMe = p.id === currentUser?.uid;
+        const isP_Host = p.id === room.hostId;
+        return `
+          <div class="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-[#0f1014] border border-[#27272a]">
+            <div class="flex items-center gap-2.5 min-w-0">
+              <div class="w-8 h-8 rounded-lg flex items-center justify-center text-xs font-bold shrink-0 ${isP_Host ? 'bg-amber-500/15 text-amber-400 border border-amber-500/30' : p.isBot ? 'bg-zinc-800 text-zinc-400 border border-zinc-700' : 'bg-zinc-800/80 text-zinc-200 border border-zinc-700/60'}">
+                ${isP_Host ? getIcon('crown', 'w-4 h-4') : p.isBot ? getIcon('bot', 'w-4 h-4') : escapeHtml(p.name.slice(0, 1).toUpperCase())}
+              </div>
+              <div class="min-w-0">
+                <div class="flex items-center gap-1.5 flex-wrap">
+                  <span class="text-sm font-semibold text-zinc-100 truncate">${escapeHtml(p.name)}</span>
+                  ${isMe ? '<span class="text-[10px] px-1.5 py-0.5 rounded bg-red-500/15 text-red-400 border border-red-500/30 font-semibold">Sen</span>' : ''}
+                  ${isP_Host ? '<span class="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-400 border border-amber-500/30 font-semibold">Host</span>' : ''}
+                  ${p.isBot ? '<span class="text-[10px] px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-400 border border-zinc-700 font-medium">Bot</span>' : ''}
+                </div>
+              </div>
+            </div>
+            ${host && !isMe ? `
+              <button onclick="window.appKickPlayer('${p.id}')" title="Oyuncuyu Çıkar" class="p-2 rounded-lg text-zinc-500 hover:text-red-400 hover:bg-red-500/10 transition">
+                ${getIcon('x', 'w-4 h-4')}
+              </button>
+            ` : ''}
+          </div>
+        `;
+      }).join('');
+
+      const stepper = (label, key, val, min, max, colorClass) => `
+        <div class="flex items-center justify-between gap-2 py-2 border-b border-[#27272a]/70 last:border-b-0">
+          <span class="text-sm font-medium ${colorClass}">${label}</span>
+          <div class="flex items-center gap-2">
+            ${host ? `<button onclick="window.appUpdateSetting('${key}', ${Math.max(min, val - 1)})" class="w-9 h-9 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-white font-bold transition">-</button>` : ''}
+            <span class="w-8 text-center font-mono font-bold text-sm text-zinc-100">${val}</span>
+            ${host ? `<button onclick="window.appUpdateSetting('${key}', ${Math.min(max, val + 1)})" class="w-9 h-9 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-white font-bold transition">+</button>` : ''}
+          </div>
+        </div>
+      `;
+
+      const toggleRow = (label, key, val) => `
+        <div class="flex items-center justify-between gap-3 py-2 border-b border-[#27272a]/70 last:border-b-0">
+          <span class="text-xs sm:text-sm text-zinc-300">${label}</span>
+          ${host ? `
+            <button onclick="window.appUpdateSetting('${key}', ${!val})" class="w-11 h-6 rounded-full transition relative shrink-0 ${val ? 'bg-red-600' : 'bg-zinc-700'}">
+              <span class="absolute top-1 w-4 h-4 rounded-full bg-white transition-all ${val ? 'left-6' : 'left-1'}"></span>
+            </button>
+          ` : `
+            <span class="text-xs font-semibold ${val ? 'text-emerald-400' : 'text-zinc-500'}">${val ? 'Açık' : 'Kapalı'}</span>
+          `}
+        </div>
+      `;
+
+      const numSetting = (label, key, val, min, max, step = 5) => `
+        <div class="flex items-center justify-between gap-2 py-2 border-b border-[#27272a]/70 last:border-b-0">
+          <span class="text-xs sm:text-sm text-zinc-300">${label}</span>
+          <div class="flex items-center gap-1.5">
+            ${host ? `<button onclick="window.appUpdateSetting('${key}', ${Math.max(min, val - step)})" class="px-2.5 h-8 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-xs font-bold text-white">-</button>` : ''}
+            <span class="w-12 text-center font-mono text-xs font-semibold text-zinc-200">${val}s</span>
+            ${host ? `<button onclick="window.appUpdateSetting('${key}', ${Math.min(max, val + step)})" class="px-2.5 h-8 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-xs font-bold text-white">+</button>` : ''}
+          </div>
+        </div>
+      `;
+
+      return `
+        <div class="w-full space-y-4 animate-fade-up">
+          <!-- Room Header -->
+          <div class="bg-[#15171e] border border-[#27272a] rounded-2xl p-5 shadow-xl">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div>
+                <p class="text-[11px] uppercase tracking-widest text-zinc-500 font-semibold">Oda Kodu</p>
+                <div class="text-3xl font-mono font-extrabold tracking-[0.22em] text-white mt-0.5">${room.code}</div>
+              </div>
+              <div class="flex flex-wrap gap-2">
+                <button onclick="window.appCopyCode()" class="min-h-[42px] px-3.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs font-semibold text-zinc-100 flex items-center gap-2 transition">
+                  ${getIcon('copy', 'w-4 h-4')} Kodu Kopyala
+                </button>
+                <button onclick="window.appCopyInvite()" class="min-h-[42px] px-3.5 rounded-xl bg-red-600/15 hover:bg-red-600/25 border border-red-500/30 text-xs font-semibold text-red-300 flex items-center gap-2 transition">
+                  ${getIcon('link', 'w-4 h-4')} Davet Linki
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <!-- Players List -->
+            <div class="bg-[#15171e] border border-[#27272a] rounded-2xl p-5 flex flex-col">
+              <div class="flex items-center justify-between mb-3">
+                <h2 class="text-sm font-bold text-zinc-100">Oyuncular (${players.length})</h2>
+                ${host ? `
+                  <button onclick="window.appAddBot()" class="min-h-[36px] px-3 rounded-lg bg-purple-500/15 hover:bg-purple-500/25 border border-purple-500/30 text-xs font-semibold text-purple-300 flex items-center gap-1.5 transition">
+                    ${getIcon('userPlus', 'w-3.5 h-3.5')} + Bot Ekle (Test)
+                  </button>
+                ` : ''}
+              </div>
+              <div class="space-y-2 max-h-72 overflow-y-auto pr-1 flex-1">
+                ${playerRows}
+              </div>
+            </div>
+
+            <!-- Settings -->
+            <div class="bg-[#15171e] border border-[#27272a] rounded-2xl p-5">
+              <h2 class="text-sm font-bold text-zinc-100 mb-3">Oyun Ayarları ${host ? '' : '<span class="text-xs font-normal text-zinc-500">(Salt Okunur)</span>'}</h2>
+              <div class="space-y-0.5">
+                ${stepper('Vampir', 'vampireCount', s.vampireCount, 1, 5, 'text-red-400')}
+                ${stepper('Doktor', 'doctorCount', s.doctorCount, 0, 3, 'text-emerald-400')}
+                ${stepper('Jester', 'jesterCount', s.jesterCount, 0, 2, 'text-purple-400')}
+                <div class="flex items-center justify-between py-2 border-b border-[#27272a]/70">
+                  <span class="text-sm font-medium text-slate-300">Köylü (Otomatik)</span>
+                  <span class="font-mono font-bold text-sm ${validation.villagers < 0 ? 'text-red-400' : 'text-slate-200'}">${validation.villagers}</span>
+                </div>
+                ${numSetting('Gece Süresi', 'nightDuration', s.nightDuration, 15, 120, 5)}
+                ${numSetting('Gündüz Süresi', 'dayDuration', s.dayDuration, 20, 180, 10)}
+                ${numSetting('Oylama Süresi', 'votingDuration', s.votingDuration, 15, 120, 5)}
+                ${toggleRow('Doktor kendini koruyabilsin', 'doctorSelfProtect', s.doctorSelfProtect)}
+                ${toggleRow('Üst üste aynı kişi korunabilsin', 'doctorConsecutiveProtect', s.doctorConsecutiveProtect)}
+                ${toggleRow('Elenenlerin rolü açıklansın', 'revealRoleOnDeath', s.revealRoleOnDeath)}
+                ${toggleRow('Kim kime oy verdi görünsün', 'revealVotes', s.revealVotes)}
+              </div>
+            </div>
+          </div>
+
+          <!-- Actions -->
+          <div class="space-y-2.5">
+            ${!validation.valid ? `
+              <div class="px-4 py-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-300 text-center">
+                ${escapeHtml(validation.reason)}
+              </div>
+            ` : ''}
+            <div class="flex flex-col sm:flex-row gap-3">
+              ${host ? `
+                <button
+                  onclick="window.appStartGame()"
+                  ${!validation.valid ? 'disabled' : ''}
+                  class="flex-1 min-h-[50px] rounded-xl bg-red-600 hover:bg-red-500 disabled:opacity-45 disabled:hover:bg-red-600 text-white font-semibold text-sm shadow-lg shadow-red-900/25 flex items-center justify-center gap-2 transition"
+                >
+                  ${getIcon('play', 'w-4 h-4')} Oyunu Başlat
+                </button>
+              ` : `
+                <div class="flex-1 min-h-[50px] rounded-xl bg-[#15171e] border border-[#27272a] text-zinc-400 text-sm font-medium flex items-center justify-center">
+                  Oda kurucusunun oyunu başlatması bekleniyor...
+                </div>
+              `}
+              <button
+                onclick="window.appLeaveRoom()"
+                class="min-h-[50px] px-5 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-[#27272a] text-zinc-300 font-semibold text-sm flex items-center justify-center gap-2 transition"
+              >
+                ${getIcon('logOut', 'w-4 h-4')} Odadan Ayrıl
+              </button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderRevealPhase() {
+      const room = state.room;
+      const me = room.players?.[currentUser?.uid];
+      const role = ROLES[me?.role] || ROLES.koylu;
+      const vampires = getPlayersArray(room).filter(p => p.role === 'vampir' && p.id !== currentUser?.uid);
+      const readyCount = getPlayersArray(room).filter(p => p.ready).length;
+      const totalCount = getPlayersArray(room).length;
+
+      return `
+        <div class="w-full max-w-md mx-auto text-center animate-fade-up space-y-5">
+          <div class="flex items-center justify-between px-1">
+            <span class="text-xs font-semibold uppercase tracking-widest text-zinc-400">Rol Dağıtımı</span>
+            <span class="inline-flex items-center gap-1.5 text-xs font-mono font-semibold text-zinc-300 bg-[#15171e] px-3 py-1 rounded-full border border-[#27272a]">
+              ${getIcon('clock', 'w-3.5 h-3.5 text-red-400')}
+              <span id="phase-timer">${state.timeLeft}s</span>
+            </span>
+          </div>
+
+          <div class="flip-perspective w-full h-80 cursor-pointer select-none" onclick="window.appFlipRoleCard()">
+            <div class="flip-inner ${state.roleCardFlipped ? 'is-flipped' : ''}">
+              <!-- Front (Hidden) -->
+              <div class="flip-face rounded-3xl bg-[#15171e] border-2 border-dashed border-zinc-700 hover:border-red-500/60 flex flex-col items-center justify-center p-6 shadow-2xl transition">
+                <div class="w-16 h-16 rounded-2xl bg-zinc-900 border border-zinc-700 flex items-center justify-center text-zinc-400 mb-4">
+                  ${getIcon('eyeOff', 'w-8 h-8')}
+                </div>
+                <h2 class="text-lg font-bold text-zinc-100">Rolünü Görmek İçin Dokun</h2>
+                <p class="text-xs text-zinc-500 mt-2">Etrafındakilerin ekranı görmediğinden emin ol.</p>
+              </div>
+              <!-- Back (Revealed) -->
+              <div class="flip-face flip-back rounded-3xl bg-[#15171e] border-2 ${role.borderClass} flex flex-col items-center justify-center p-6 shadow-2xl">
+                <div class="w-16 h-16 rounded-2xl ${role.badgeClass} border flex items-center justify-center mb-3">
+                  ${getIcon(role.id, 'w-9 h-9')}
+                </div>
+                <span class="text-[11px] px-2.5 py-0.5 rounded-full border ${role.badgeClass} font-semibold mb-2">${role.team}</span>
+                <h2 class="font-serif text-3xl font-extrabold ${role.textClass}">${role.name}</h2>
+                <p class="text-xs text-zinc-300 mt-3 leading-relaxed">${role.desc}</p>
+                ${me?.role === 'vampir' && vampires.length > 0 ? `
+                  <div class="mt-4 w-full px-3 py-2 rounded-xl bg-red-500/10 border border-red-500/30 text-xs text-red-300">
+                    <strong>Takım Arkadaşların:</strong> ${vampires.map(v => escapeHtml(v.name)).join(', ')}
+                  </div>
+                ` : ''}
+              </div>
+            </div>
+          </div>
+
+          <div class="space-y-2.5">
+            <button
+              onclick="window.appMarkReady()"
+              ${me?.ready ? 'disabled' : ''}
+              class="w-full min-h-[48px] rounded-xl font-semibold text-sm transition flex items-center justify-center gap-2 ${me?.ready ? 'bg-emerald-600/20 border border-emerald-500/40 text-emerald-300' : 'bg-red-600 hover:bg-red-500 text-white'}"
+            >
+              ${me?.ready ? `${getIcon('check', 'w-4 h-4')} Hazırsın (${readyCount}/${totalCount})` : `Hazırım (${readyCount}/${totalCount})`}
+            </button>
+            ${isHost() ? `
+              <button onclick="window.appHostBeginNight(1)" class="w-full min-h-[44px] rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-semibold transition">
+                Geceyi Hemen Başlat (Host)
+              </button>
+            ` : ''}
+          </div>
+        </div>
+      `;
+    }
+
+    function renderNightPhase() {
+      const room = state.room;
+      const me = room.players?.[currentUser?.uid];
+      const alive = getAlivePlayers(room);
+      const s = room.settings || DEFAULT_SETTINGS;
+
+      let actionArea = '';
+      if (!me || !me.alive) {
+        actionArea = `
+          <div class="bg-[#15171e] border border-[#27272a] rounded-2xl p-6 text-center">
+            <div class="w-12 h-12 rounded-xl bg-zinc-800 text-zinc-400 flex items-center justify-center mx-auto mb-3">
+              ${getIcon('skull', 'w-6 h-6')}
+            </div>
+            <h3 class="font-bold text-zinc-200">Elendin</h3>
+            <p class="text-xs text-zinc-400 mt-1">Oyun devam ediyor. Gece hamlelerinin bitmesini bekle.</p>
+          </div>
+        `;
+      } else if (me.role === 'vampir') {
+        const myChoice = room.nightActions?.vampire?.[me.id] || null;
+        const targets = alive.filter(p => p.role !== 'vampir');
+        const vActions = room.nightActions?.vampire || {};
+        actionArea = `
+          <div class="bg-[#15171e] border border-red-500/30 rounded-2xl p-5 space-y-3">
+            <div class="flex items-center gap-2 text-red-400 font-bold text-sm">
+              ${getIcon('target', 'w-5 h-5')} Saldırı Hedefi Seç
+            </div>
+            <p class="text-xs text-zinc-400">Bu gece elemek istediğin oyuncuyu seç. Birden fazla Vampir varsa birbirinizin seçimini canlı görürsünüz.</p>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+              ${targets.map(p => {
+                const selected = myChoice === p.id;
+                const supporters = Object.entries(vActions)
+                  .filter(([uid, tid]) => tid === p.id)
+                  .map(([uid]) => room.players[uid]?.name)
+                  .filter(Boolean);
+                return `
+                  <button
+                    onclick="window.appNightAction('vampir', '${p.id}')"
+                    class="min-h-[52px] px-4 py-3 rounded-xl border text-left transition flex items-center justify-between gap-2 ${selected ? 'bg-red-600/20 border-red-500 text-white' : 'bg-[#0f1014] border-[#27272a] hover:border-red-500/50 text-zinc-200'}"
+                  >
+                    <span class="font-semibold text-sm truncate">${escapeHtml(p.name)}</span>
+                    ${supporters.length > 0 ? `<span class="text-[10px] px-2 py-0.5 rounded-full bg-red-500/20 text-red-300 border border-red-500/30 shrink-0">${supporters.map(escapeHtml).join(', ')}</span>` : ''}
+                  </button>
+                `;
+              }).join('')}
+            </div>
+          </div>
+        `;
+      } else if (me.role === 'doktor') {
+        const myChoice = room.nightActions?.doctor?.[me.id] || null;
+        const lastTarget = room.lastDoctorTargets?.[me.id] || null;
+        actionArea = `
+          <div class="bg-[#15171e] border border-emerald-500/30 rounded-2xl p-5 space-y-3">
+            <div class="flex items-center gap-2 text-emerald-400 font-bold text-sm">
+              ${getIcon('shield', 'w-5 h-5')} Koruyacağın Oyuncuyu Seç
+            </div>
+            <p class="text-xs text-zinc-400">Seçtiğin kişi bu gece Vampir saldırısına uğrarsa hayatta kalır.</p>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+              ${alive.map(p => {
+                const blockedSelf = !s.doctorSelfProtect && p.id === me.id;
+                const blockedPrev = !s.doctorConsecutiveProtect && lastTarget === p.id;
+                const disabled = blockedSelf || blockedPrev;
+                const selected = myChoice === p.id;
+                return `
+                  <button
+                    onclick="window.appNightAction('doktor', '${p.id}')"
+                    ${disabled ? 'disabled' : ''}
+                    class="min-h-[52px] px-4 py-3 rounded-xl border text-left transition flex items-center justify-between gap-2 ${selected ? 'bg-emerald-600/20 border-emerald-500 text-white' : disabled ? 'bg-[#0f1014]/50 border-[#27272a]/50 text-zinc-600 cursor-not-allowed' : 'bg-[#0f1014] border-[#27272a] hover:border-emerald-500/50 text-zinc-200'}"
+                  >
+                    <span class="font-semibold text-sm truncate">${escapeHtml(p.name)} ${p.id === me.id ? '(Sen)' : ''}</span>
+                    ${blockedPrev ? '<span class="text-[10px] text-zinc-500">Önceki gece</span>' : selected ? getIcon('check', 'w-4 h-4 text-emerald-400') : ''}
+                  </button>
+                `;
+              }).join('')}
+            </div>
+          </div>
+        `;
+      } else {
+        actionArea = `
+          <div class="bg-[#15171e] border border-[#27272a] rounded-2xl p-8 text-center">
+            <div class="w-14 h-14 rounded-2xl bg-blue-500/10 border border-blue-500/20 text-blue-300 flex items-center justify-center mx-auto mb-4">
+              ${getIcon('moon', 'w-7 h-7')}
+            </div>
+            <h3 class="text-lg font-bold text-zinc-100">Köy derin uykuda...</h3>
+            <p class="text-sm text-zinc-400 mt-1.5">Gece hamleleri bekleniyor. Sabah olduğunda gerçekler ortaya çıkacak.</p>
+          </div>
+        `;
+      }
+
+      return `
+        <div class="w-full space-y-4 animate-fade-up">
+          <div class="flex items-center justify-between bg-[#15171e]/90 border border-[#27272a] rounded-2xl px-5 py-3.5">
+            <div class="flex items-center gap-2.5">
+              ${getIcon('moon', 'w-5 h-5 text-blue-400')}
+              <h2 class="font-serif text-xl font-bold text-white">${room.round}. Gece</h2>
+            </div>
+            <div class="flex items-center gap-1.5 font-mono text-sm font-bold text-zinc-200 bg-[#0f1014] px-3 py-1.5 rounded-xl border border-[#27272a]">
+              ${getIcon('clock', 'w-4 h-4 text-blue-400')}
+              <span id="phase-timer">${state.timeLeft}s</span>
+            </div>
+          </div>
+
+          ${actionArea}
+          ${renderRolePeekButton()}
+        </div>
+      `;
+    }
+
+    function renderDayPhase() {
+      const room = state.room;
+      const s = room.settings || DEFAULT_SETTINGS;
+      const res = room.lastNightResult;
+      const players = getPlayersArray(room);
+
+      let announcement = `
+        <div class="p-5 rounded-2xl bg-[#15171e] border border-emerald-500/30 text-center">
+          <h3 class="text-lg font-bold text-emerald-400">Bu gece kimse ölmedi!</h3>
+          <p class="text-xs text-zinc-400 mt-1">${res?.saved ? 'Doktor zamanında yetişti ve bir hayat kurtardı.' : 'Gece sessiz geçti.'}</p>
+        </div>
+      `;
+      if (res && res.killedName) {
+        const roleInfo = s.revealRoleOnDeath && res.killedRole ? ROLES[res.killedRole] : null;
+        announcement = `
+          <div class="p-5 rounded-2xl bg-[#15171e] border border-red-500/40 text-center">
+            <div class="w-12 h-12 rounded-xl bg-red-500/15 text-red-400 flex items-center justify-center mx-auto mb-2.5">
+              ${getIcon('skull', 'w-6 h-6')}
+            </div>
+            <h3 class="text-lg font-bold text-white">${escapeHtml(res.killedName)} öldürüldü!</h3>
+            ${roleInfo ? `<p class="text-xs mt-1.5"><span class="px-2.5 py-0.5 rounded-full border ${roleInfo.badgeClass} font-semibold">Rolü: ${roleInfo.name}</span></p>` : `<p class="text-xs text-zinc-500 mt-1">Rolü gizli tutuldu.</p>`}
+          </div>
+        `;
+      }
+
+      return `
+        <div class="w-full space-y-4 animate-fade-up">
+          <div class="flex items-center justify-between bg-[#15171e] border border-[#27272a] rounded-2xl px-5 py-3.5">
+            <div class="flex items-center gap-2.5">
+              ${getIcon('sun', 'w-5 h-5 text-amber-400')}
+              <h2 class="font-serif text-xl font-bold text-white">${room.round}. Gündüz</h2>
+            </div>
+            <div class="flex items-center gap-1.5 font-mono text-sm font-bold text-zinc-200 bg-[#0f1014] px-3 py-1.5 rounded-xl border border-[#27272a]">
+              ${getIcon('clock', 'w-4 h-4 text-amber-400')}
+              <span id="phase-timer">${state.timeLeft}s</span>
+            </div>
+          </div>
+
+          ${announcement}
+
+          <div class="bg-[#15171e] border border-[#27272a] rounded-2xl p-5">
+            <h3 class="text-xs font-semibold uppercase tracking-wider text-zinc-400 mb-3">Köy Durumu</h3>
+            <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+              ${players.map(p => `
+                <div class="px-3 py-2.5 rounded-xl border text-sm font-medium flex items-center justify-between gap-2 ${p.alive ? 'bg-[#0f1014] border-[#27272a] text-zinc-100' : 'bg-[#0f1014]/40 border-[#27272a]/50 text-zinc-600 line-through'}">
+                  <span class="truncate">${escapeHtml(p.name)}</span>
+                  ${p.alive ? '<span class="w-2 h-2 rounded-full bg-emerald-500 shrink-0"></span>' : '<span class="w-2 h-2 rounded-full bg-zinc-700 shrink-0"></span>'}
+                </div>
+              `).join('')}
+            </div>
+          </div>
+
+          ${isHost() ? `
+            <button onclick="window.appHostBeginVoting()" class="w-full min-h-[48px] rounded-xl bg-red-600 hover:bg-red-500 text-white font-semibold text-sm transition">
+              Oylamaya Geç
+            </button>
+          ` : `
+            <div class="text-center text-xs text-zinc-500">Tartışma süresi bitince oylama otomatik başlayacak.</div>
+          `}
+
+          ${renderRolePeekButton()}
+        </div>
+      `;
+    }
+
+    function renderVotingPhase() {
+      const room = state.room;
+      const me = room.players?.[currentUser?.uid];
+      const alive = getAlivePlayers(room);
+      const votes = room.votes || {};
+      const myVote = votes[me?.id] || null;
+      const votedCount = alive.filter(p => Boolean(votes[p.id])).length;
+
+      return `
+        <div class="w-full space-y-4 animate-fade-up">
+          <div class="flex items-center justify-between bg-[#15171e] border border-[#27272a] rounded-2xl px-5 py-3.5">
+            <div>
+              <h2 class="font-serif text-xl font-bold text-white">Köy Oylaması</h2>
+              <p class="text-xs text-zinc-400">Kullanılan oy: ${votedCount} / ${alive.length}</p>
+            </div>
+            <div class="flex items-center gap-1.5 font-mono text-sm font-bold text-zinc-200 bg-[#0f1014] px-3 py-1.5 rounded-xl border border-[#27272a]">
+              ${getIcon('clock', 'w-4 h-4 text-red-400')}
+              <span id="phase-timer">${state.timeLeft}s</span>
+            </div>
+          </div>
+
+          ${!me || !me.alive ? `
+            <div class="bg-[#15171e] border border-[#27272a] rounded-2xl p-6 text-center">
+              <h3 class="font-bold text-zinc-200">Elendin — Oylamaya katılamazsın</h3>
+              <p class="text-xs text-zinc-400 mt-1">Yaşayan oyuncuların oylarını tamamlaması bekleniyor.</p>
+            </div>
+          ` : `
+            <div class="bg-[#15171e] border border-[#27272a] rounded-2xl p-5 space-y-3">
+              <p class="text-xs text-zinc-400">Şüphelendiğin oyuncuyu seç veya pas geç.</p>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                ${alive.map(p => {
+                  const selected = myVote === p.id;
+                  return `
+                    <button
+                      onclick="window.appSubmitVote('${p.id}')"
+                      class="min-h-[50px] px-4 py-3 rounded-xl border text-left transition flex items-center justify-between gap-2 ${selected ? 'bg-red-600/20 border-red-500 text-white' : 'bg-[#0f1014] border-[#27272a] hover:border-red-500/40 text-zinc-200'}"
+                    >
+                      <span class="font-semibold text-sm truncate">${escapeHtml(p.name)} ${p.id === me.id ? '(Sen)' : ''}</span>
+                      ${selected ? getIcon('check', 'w-4 h-4 text-red-400') : ''}
+                    </button>
+                  `;
+                }).join('')}
+              </div>
+              <button
+                onclick="window.appSubmitVote('skip')"
+                class="w-full min-h-[46px] rounded-xl border text-sm font-semibold transition flex items-center justify-center gap-2 ${myVote === 'skip' ? 'bg-zinc-700 border-zinc-500 text-white' : 'bg-zinc-900 border-[#27272a] hover:bg-zinc-800 text-zinc-300'}"
+              >
+                ${myVote === 'skip' ? getIcon('check', 'w-4 h-4') : ''} Kimseyi Asma (Pas Geç)
+              </button>
+            </div>
+          `}
+
+          ${renderRolePeekButton()}
+        </div>
+      `;
+    }
+
+    function renderVoteResultPhase() {
+      const room = state.room;
+      const res = room.lastVoteResult || {};
+      const s = room.settings || DEFAULT_SETTINGS;
+      const roleInfo = res.eliminatedRole && s.revealRoleOnDeath ? ROLES[res.eliminatedRole] : null;
+
+      let voteListHtml = '';
+      if (s.revealVotes && res.votesSnapshot) {
+        const rows = Object.entries(res.votesSnapshot).map(([voterId, targetId]) => {
+          const voterName = room.players[voterId]?.name || '?';
+          const targetName = targetId === 'skip' ? 'Pas Geçti' : (room.players[targetId]?.name || '?');
+          return `<div class="flex justify-between text-xs py-1.5 border-b border-[#27272a]/60 last:border-0"><span class="text-zinc-300">${escapeHtml(voterName)}</span><span class="text-zinc-400">→ <strong class="text-zinc-200">${escapeHtml(targetName)}</strong></span></div>`;
+        }).join('');
+        voteListHtml = `
+          <div class="bg-[#15171e] border border-[#27272a] rounded-2xl p-4">
+            <h4 class="text-xs font-semibold uppercase tracking-wider text-zinc-400 mb-2">Oy Dağılımı</h4>
+            <div>${rows || '<p class="text-xs text-zinc-500">Oy kullanılmadı.</p>'}</div>
+          </div>
+        `;
+      }
+
+      return `
+        <div class="w-full max-w-md mx-auto space-y-4 animate-fade-up">
+          <div class="bg-[#15171e] border ${res.eliminatedName ? 'border-red-500/40' : 'border-[#27272a]'} rounded-2xl p-6 text-center">
+            <p class="text-xs uppercase tracking-widest text-zinc-500 mb-2">Oylama Sonucu</p>
+            ${res.eliminatedName ? `
+              <h2 class="text-2xl font-bold text-white">${escapeHtml(res.eliminatedName)} Asıldı!</h2>
+              ${roleInfo ? `<p class="mt-2"><span class="text-xs px-3 py-1 rounded-full border ${roleInfo.badgeClass} font-semibold">Rolü: ${roleInfo.name}</span></p>` : ''}
+            ` : `
+              <h2 class="text-xl font-bold text-zinc-200">${res.isTie ? 'Eşitlik! Kimse asılmadı.' : 'Köy pas geçti. Kimse asılmadı.'}</h2>
+            `}
+            <div class="mt-4 inline-flex items-center gap-1.5 text-xs font-mono text-zinc-400">
+              ${getIcon('clock', 'w-3.5 h-3.5')} Yeni gece <span id="phase-timer">${state.timeLeft}s</span> içinde başlıyor...
+            </div>
+          </div>
+          ${voteListHtml}
+          ${isHost() ? `
+            <button onclick="window.appHostBeginNight(${(room.round || 1) + 1})" class="w-full min-h-[46px] rounded-xl bg-zinc-800 hover:bg-zinc-700 text-white text-sm font-semibold transition">
+              Sonraki Geceye Geç
+            </button>
+          ` : ''}
+        </div>
+      `;
+    }
+
+    function renderEndedPhase() {
+      const room = state.room;
+      const w = room.winner || { team: 'village', title: 'Oyun Bitti', subtitle: '' };
+      const bannerColors = {
+        vampire: 'border-red-500/50 bg-red-600/15 text-red-400',
+        village: 'border-emerald-500/50 bg-emerald-600/15 text-emerald-400',
+        jester: 'border-purple-500/50 bg-purple-600/15 text-purple-400'
+      };
+      const players = getPlayersArray(room);
+
+      return `
+        <div class="w-full space-y-4 animate-fade-up">
+          <div class="rounded-3xl border p-6 text-center shadow-2xl ${bannerColors[w.team] || bannerColors.village}">
+            <div class="w-14 h-14 rounded-2xl bg-black/30 flex items-center justify-center mx-auto mb-3">
+              ${getIcon(w.team === 'vampire' ? 'vampir' : w.team === 'jester' ? 'jester' : 'doktor', 'w-8 h-8')}
+            </div>
+            <h1 class="font-serif text-3xl font-extrabold text-white">${escapeHtml(w.title)}</h1>
+            <p class="text-sm mt-2 opacity-90">${escapeHtml(w.subtitle)}</p>
+          </div>
+
+          <div class="bg-[#15171e] border border-[#27272a] rounded-2xl p-5">
+            <h3 class="text-sm font-bold text-zinc-100 mb-3">Gerçek Roller</h3>
+            <div class="space-y-2">
+              ${players.map(p => {
+                const r = ROLES[p.role] || ROLES.koylu;
+                return `
+                  <div class="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-[#0f1014] border border-[#27272a]">
+                    <div class="flex items-center gap-2.5 min-w-0">
+                      <span class="w-8 h-8 rounded-lg border flex items-center justify-center shrink-0 ${r.badgeClass}">${getIcon(r.id, 'w-4 h-4')}</span>
+                      <div class="min-w-0">
+                        <div class="text-sm font-semibold text-zinc-100 truncate">${escapeHtml(p.name)} ${p.isBot ? '<span class="text-[10px] text-zinc-500">(Bot)</span>' : ''}</div>
+                        <div class="text-[11px] ${p.alive ? 'text-emerald-400' : 'text-zinc-500'}">${p.alive ? 'Hayatta' : 'Elendi'}</div>
+                      </div>
+                    </div>
+                    <span class="text-xs px-2.5 py-1 rounded-full border font-semibold ${r.badgeClass}">${r.name}</span>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          </div>
+
+          <div class="bg-[#15171e] border border-[#27272a] rounded-2xl p-5">
+            <h3 class="text-sm font-bold text-zinc-100 mb-3">Oyun Günlüğü</h3>
+            <div class="space-y-2 max-h-56 overflow-y-auto pr-1">
+              ${(room.history || []).map(line => `
+                <div class="text-xs text-zinc-300 px-3 py-2 rounded-lg bg-[#0f1014] border border-[#27272a]/70">${escapeHtml(line)}</div>
+              `).join('') || '<p class="text-xs text-zinc-500">Kayıt bulunmuyor.</p>'}
+            </div>
+          </div>
+
+          <div class="flex flex-col sm:flex-row gap-3">
+            ${isHost() ? `
+              <button onclick="window.appResetToLobby()" class="flex-1 min-h-[48px] rounded-xl bg-red-600 hover:bg-red-500 text-white font-semibold text-sm flex items-center justify-center gap-2 transition">
+                ${getIcon('refresh', 'w-4 h-4')} Aynı Odayla Yeni Oyun
+              </button>
+            ` : ''}
+            <button onclick="window.appLeaveRoom()" class="flex-1 min-h-[48px] rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-100 font-semibold text-sm transition">
+              Ana Menüye Dön
+            </button>
+          </div>
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // 11. EXPOSE HANDLERS TO WINDOW
+    // =========================================================================
+    window.appCreateRoom = createRoom;
+    window.appJoinRoom = joinRoom;
+    window.appLeaveRoom = leaveRoom;
+    window.appAddBot = addBot;
+    window.appKickPlayer = kickPlayer;
+    window.appUpdateSetting = updateSetting;
+    window.appStartGame = startGame;
+    window.appResetToLobby = resetToLobby;
+    window.appShowRoleGuide = showRoleGuideModal;
+    window.appCloseModal = closeModal;
+    window.appCopyCode = () => state.roomCode && copyText(state.roomCode, 'Oda kodu kopyalandı!');
+    window.appCopyInvite = () => {
+      if (!state.roomCode) return;
+      const url = `${window.location.origin}${window.location.pathname}?oda=${state.roomCode}`;
+      copyText(url, 'Davet linki kopyalandı!');
+    };
+    window.appFlipRoleCard = () => {
+      state.roleCardFlipped = !state.roleCardFlipped;
+      render();
+    };
+    window.appTogglePeekRole = () => {
+      state.peekRoleVisible = !state.peekRoleVisible;
+      render();
+    };
+    window.appMarkReady = markReady;
+    window.appHostBeginNight = hostBeginNight;
+    window.appHostBeginVoting = hostBeginVoting;
+    window.appNightAction = (roleType, targetId) => submitNightAction(roleType === 'vampir' ? 'vampire' : 'doctor', targetId);
+    window.appSubmitVote = submitVote;
+
+    // Boot
+    window.addEventListener('load', initFirebase);
+  </script>
+</body>
+</html>
